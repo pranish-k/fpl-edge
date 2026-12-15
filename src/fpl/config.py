@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 RAW = DATA / "raw"
 CACHE = DATA / "cache"
-DB_PATH = DATA / "fpl.duckdb"
 
 for _d in (DATA, RAW, CACHE):
     _d.mkdir(parents=True, exist_ok=True)

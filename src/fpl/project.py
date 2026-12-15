@@ -10,7 +10,7 @@ from .config import SEASON
 from .data import fpl_api
 from .data.history import load_all_fixtures
 from .data.scoring import rules_from_bootstrap
-from .data.store import query
+from .data.store import live_gameweeks, query
 from .models import minutes as M
 from .models import rates as R
 from .models import simulate as SIM
@@ -25,12 +25,35 @@ def live_results(boot: dict) -> pd.DataFrame:
         if not f["finished"]:
             continue
         rows.append({
-            "season": SEASON, "event": f["event"],
+            "season": SEASON, "event": f["event"], "fixture": f["id"],
             "date": pd.Timestamp(f["kickoff_time"]),
             "home": code[f["team_h"]], "away": code[f["team_a"]],
             "home_goals": f["team_h_score"], "away_goals": f["team_a_score"],
         })
     return pd.DataFrame(rows)
+
+
+def attach_xg(matches: pd.DataFrame) -> pd.DataFrame:
+    """Add each match's home and away expected goals, summed over players.
+
+    Left missing where FPL published no xG: before 2022-23 entirely, and for
+    the first 15 gameweeks of 2022-23, where every player row reads zero.
+    """
+    xg = query(
+        "SELECT season, fixture, was_home, "
+        "SUM(TRY_CAST(expected_goals AS DOUBLE)) AS xg "
+        "FROM player_gw WHERE fixture IS NOT NULL GROUP BY ALL"
+    )
+    wide = (xg.pivot_table(index=["season", "fixture"], columns="was_home",
+                           values="xg", aggfunc="sum")
+              .rename(columns={True: "home_xg", False: "away_xg"})
+              .reset_index())
+    wide.columns.name = None
+    out = matches.drop(columns=["home_xg", "away_xg"], errors="ignore").merge(
+        wide, on=["season", "fixture"], how="left")
+    missing = (out["home_xg"].fillna(0) + out["away_xg"].fillna(0)) <= 0
+    out.loc[missing, ["home_xg", "away_xg"]] = np.nan
+    return out
 
 
 def upcoming(boot: dict, event: int) -> pd.DataFrame:
@@ -54,7 +77,7 @@ def fit_team_strength(boot: dict) -> TS.TeamStrength:
     """
     hist = load_all_fixtures()
     cur = live_results(boot)
-    allm = pd.concat([hist, cur], ignore_index=True)
+    allm = attach_xg(pd.concat([hist, cur], ignore_index=True))
     allm["date"] = pd.to_datetime(allm["date"], utc=True)
 
     seen_before = set(hist["home"]) | set(hist["away"])
@@ -67,8 +90,27 @@ def fit_team_strength(boot: dict) -> TS.TeamStrength:
     )
 
 
+def assert_live_data_fresh(boot: dict) -> None:
+    """Fail loudly if the stored live season lags the gameweeks already played.
+
+    The live season is only re-ingested by `fpl sync`. Projecting from a
+    stale copy silently fits every model to weeks-old form and minutes, so
+    this refuses to run rather than produce a confident, out-of-date report.
+    """
+    finished = [e["id"] for e in boot["events"] if e["finished"]]
+    if not finished:
+        return
+    stored = live_gameweeks()
+    if stored < max(finished):
+        raise RuntimeError(
+            f"Live-season data is stored through GW{stored}, but GW{max(finished)} "
+            "has finished. Run `fpl sync --skip-archive` first."
+        )
+
+
 def player_table(boot: dict, *, history_from: str = "2024-25") -> pd.DataFrame:
     """One row per currently-registered player with rates and minutes."""
+    assert_live_data_fresh(boot)
     hist = query(
         f"SELECT * FROM player_gw WHERE season >= '{history_from}' "
         "AND et IS NOT NULL AND code IS NOT NULL"

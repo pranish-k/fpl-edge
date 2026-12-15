@@ -35,7 +35,7 @@ def evaluate(season_decay, halflife, prior_strength):
     return ll, brier, p, y
 
 t0=time.time(); rows=[]
-for sd, hl, pstr in itertools.product([0.10,0.20,0.35],[3.0,5.0,8.0],[1.0,3.0]):
+for sd, hl, pstr in itertools.product([0.05,0.10,0.20],[2.0,3.0,4.0,5.0],[0.25,0.5,1.0]):
     ll,br,_,_ = evaluate(sd,hl,pstr)
     rows.append((sd,hl,pstr,ll,br))
     print(f"season_decay={sd:<5} halflife={hl:<4} prior={pstr:<4} logloss={ll:.4f} brier={br:.4f} ({time.time()-t0:.0f}s)", flush=True)

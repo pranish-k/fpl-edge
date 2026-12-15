@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from .config import ENTRY_ID, LEAGUE_ID
 from .data import fpl_api
-from .data.scoring import POS_NAME
+from .optimize.chips import CHIP_WINDOWS, CHIPS
 
 
 @dataclass
@@ -19,8 +19,23 @@ class Manager:
     captain: int | None
     bank: float
     value: float
-    chips_used: list[str]
+    chips_used: list[tuple[str, int]]   # (chip, gameweek played)
     hits: int
+
+    def chips_spent(self, gw: int) -> set[str]:
+        """Chips already used in the half of the season containing `gw`.
+
+        A fresh set arrives in GW20, so a chip played in the first half must
+        not count as gone in the second.
+        """
+        half = next(((a, b) for a, b in CHIP_WINDOWS.values() if a <= gw <= b), None)
+        if half is None:
+            return set()
+        return {name for name, event in self.chips_used if half[0] <= event <= half[1]}
+
+    def chips_left(self, gw: int) -> list[str]:
+        spent = self.chips_spent(gw)
+        return [c for c in CHIPS if c not in spent]
 
 
 def load_league(event: int | None = None, league_id: int = LEAGUE_ID) -> list[Manager]:
@@ -49,7 +64,7 @@ def load_league(event: int | None = None, league_id: int = LEAGUE_ID) -> list[Ma
                 captain=caps[0] if caps else None,
                 bank=picks["entry_history"]["bank"] / 10,
                 value=picks["entry_history"]["value"] / 10,
-                chips_used=[c["name"] for c in hist["chips"]],
+                chips_used=[(c["name"], c["event"]) for c in hist["chips"]],
                 hits=sum(c["event_transfers_cost"] for c in cur),
             )
         )
@@ -66,20 +81,30 @@ def ownership(managers: list[Manager], me: int = ENTRY_ID) -> dict[int, int]:
     return counts
 
 
+def count_free_transfers(history: dict) -> int:
+    """Free transfers for the next gameweek, from an entry's history.
+
+    One is granted per gameweek and up to five are kept. In a Wildcard or
+    Free Hit week the saved count carries over unchanged: those transfers are
+    free anyway, and no extra one is added.
+    """
+    chips = {c["event"]: c["name"] for c in history["chips"]}
+    ft = 0
+    for i, row in enumerate(history["current"]):
+        if i == 0:
+            ft = 1  # the first squad is free to build; one transfer follows it
+        elif chips.get(row["event"]) not in ("wildcard", "freehit"):
+            ft = min(5, max(0, ft - row["event_transfers"]) + 1)
+    return ft
+
+
 def free_transfers(entry_id: int = ENTRY_ID) -> int:
     """Free transfers available for the upcoming gameweek.
 
-    FPL grants one per gameweek and banks up to five. Reconstructed from
-    transfer history since the API does not expose it directly for a
-    gameweek that has not started.
+    Reconstructed from transfer history, since the API does not expose it
+    for a gameweek that has not started.
     """
-    hist = fpl_api.entry_history(entry_id)
-    ft = 1
-    for row in hist["current"]:
-        used = row["event_transfers"]
-        # Chip weeks (wildcard/free hit) do not consume banked transfers.
-        ft = min(5, max(1, ft - used + 1))
-    return ft
+    return count_free_transfers(fpl_api.entry_history(entry_id))
 
 
 def purchase_prices(entry_id: int = ENTRY_ID) -> dict[int, int]:

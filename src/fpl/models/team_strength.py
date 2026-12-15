@@ -20,18 +20,24 @@ from scipy.stats import poisson
 
 MAX_GOALS = 10
 
-# Daily exponential decay for match weighting. Selected by walk-forward
-# held-out log-likelihood over 2022-23..2025-26 (1,497 held-out matches,
-# refit every 6 gameweeks): an interior optimum at 0.002, i.e. a half-life of
-# roughly one year. See scripts_tune_xi.py / data/xi_tuning.csv.
-XI_DEFAULT = 0.002
+# Daily exponential decay and the weight on expected goals, chosen jointly by
+# walk-forward held-out log-likelihood of the *actual* scorelines over
+# 2023-24..2026-27 (refit every 3 gameweeks; see scripts_tune_xi.py and
+# data/xi_tuning.csv). Fitting mostly to xG beat goals alone in every
+# held-out season, by 0.038 nats per match overall and 0.22 on 2026-27 so
+# far, and it prefers twice the decay: a half-life of about 173 days rather
+# than a year, because xG is clean enough to trust recent form sooner.
+# Weights 0.9 and 1.0 tie; 0.9 keeps a little of the finishing signal that
+# xG leaves out.
+XI_DEFAULT = 0.004
+XG_WEIGHT_DEFAULT = 0.9
 
 # Pooled attack/defence of teams in their first archive season, used as the
 # prior for newly promoted sides who have no Premier League history at all.
 # Promoted teams are systematically worse than average, so shrinking them to
 # the league mean would badly overrate them.
-PROMOTED_ATTACK = -0.22
-PROMOTED_DEFENCE = 0.26
+PROMOTED_ATTACK = -0.155
+PROMOTED_DEFENCE = 0.298
 
 
 def _tau(x, y, lh, la, rho):
@@ -101,12 +107,19 @@ def fit(
     ref_date: pd.Timestamp | None = None,
     prior_attack: dict[str, float] | None = None,
     prior_defence: dict[str, float] | None = None,
+    xg_weight: float = XG_WEIGHT_DEFAULT,
 ) -> TeamStrength:
     """Fit by time-weighted, ridge-penalised maximum likelihood.
 
     `xi` is the daily exponential decay rate. `ridge` shrinks teams toward
     their prior mean, which both regularises and gives newly promoted sides
     (who have no Premier League history) a sane starting point.
+
+    `xg_weight` blends in a Poisson quasi-likelihood on each match's expected
+    goals (`home_xg`/`away_xg` columns), where those exist. Goals are a noisy
+    read of how well a team actually played; xG is a much less noisy one, so
+    it lets the ratings react to a real change in form within weeks rather
+    than months. Matches without xG fall back to goals alone.
     """
     teams = sorted(set(matches["home"]) | set(matches["away"]))
     n = len(teams)
@@ -116,6 +129,15 @@ def fit(
     ai = matches["away"].map(idx).to_numpy()
     x = matches["home_goals"].to_numpy(float)
     y = matches["away_goals"].to_numpy(float)
+    if xg_weight > 0 and "home_xg" in matches:
+        xx = matches["home_xg"].to_numpy(float)
+        xy = matches["away_xg"].to_numpy(float)
+        has_xg = ~(np.isnan(xx) | np.isnan(xy))
+        xx, xy = np.nan_to_num(xx), np.nan_to_num(xy)
+    else:
+        has_xg = np.zeros(len(matches), dtype=bool)
+        xx = xy = np.zeros(len(matches))
+    lam = np.where(has_xg, xg_weight, 0.0)
 
     ref_date = ref_date or matches["date"].max()
     days = (ref_date - matches["date"]).dt.total_seconds().to_numpy() / 86400.0
@@ -140,7 +162,9 @@ def fit(
         lh = np.clip(lh, 1e-8, 20)
         la = np.clip(la, 1e-8, 20)
         tau = _tau(x, y, lh, la, rho)
-        ll = np.log(tau) + x * np.log(lh) - lh + y * np.log(la) - la
+        ll_goals = np.log(tau) + x * np.log(lh) - lh + y * np.log(la) - la
+        ll_xg = xx * np.log(lh) - lh + xy * np.log(la) - la
+        ll = (1 - lam) * ll_goals + lam * ll_xg
         pen = ridge * (((attack - pa) ** 2).sum() + ((defence - pd_) ** 2).sum())
         return -(w * ll).sum() + pen
 

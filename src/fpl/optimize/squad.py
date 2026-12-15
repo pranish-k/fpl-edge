@@ -12,7 +12,6 @@ and the simulator ranks them -- see optimize/league.py.
 """
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -28,20 +27,30 @@ HIT_COST = 4
 
 
 def _solver():
-    """Return a working CBC solver.
+    """Return the CBC solver.
 
-    PuLP 3.3 deprecates PULP_CBC_CMD in favour of COIN_CMD, but COIN_CMD
-    needs a system `cbc` binary that is not always present. Prefer it when it
-    is, and otherwise fall back to the bundled solver with the deprecation
-    warning suppressed at this one call site -- it is the only option
-    available, so surfacing it on every solve is pure noise.
+    PuLP 4 no longer bundles a CBC binary, so it comes from the `cbcbox`
+    package, a declared dependency. The binary is passed by path rather than
+    found on PATH, so the solver works whether or not the venv is activated.
+
+    The optimality gap is pinned to zero, so a plan is only ever accepted as
+    a proven optimum, never as "close enough".
     """
-    coin = pulp.COIN_CMD(msg=0)
-    if coin.available():
-        return coin
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        return pulp.PULP_CBC_CMD(msg=0)
+    from cbcbox import cbc_bin_path
+
+    return pulp.COIN_CMD(path=cbc_bin_path(), msg=0, gapRel=0, gapAbs=0)
+
+
+def _solve(prob: pulp.LpProblem) -> bool:
+    """Solve `prob` and report whether it reached a proven optimum.
+
+    CBC reports a finished search as "Optimal (within gap tolerance)", which
+    PuLP 4 maps to GapLimit rather than Optimal. With the gap pinned to zero
+    in `_solver` the two mean the same thing, so both count as solved.
+    """
+    stats = prob.solve(_solver())
+    return stats.has_solution and stats.status in (
+        pulp.LpSolveStatus.Optimal, pulp.LpSolveStatus.GapLimit)
 
 
 @dataclass
@@ -160,8 +169,7 @@ def optimise(
         else:
             prob += n_transfers >= 1  # exclude the "do nothing" plan
 
-    status = prob.solve(_solver())
-    if pulp.LpStatus[status] != "Optimal":
+    if not _solve(prob):
         return None
 
     sq = [p for p in ids if x[p].value() > 0.5]

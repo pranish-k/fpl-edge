@@ -9,7 +9,7 @@ from __future__ import annotations
 import duckdb
 import pandas as pd
 
-from ..config import ARCHIVE_SEASONS, DATA, DB_PATH, SEASON
+from ..config import ARCHIVE_SEASONS, DATA, SEASON
 from . import scoring as S
 from .history import load_player_codes, load_season, manifest
 
@@ -30,7 +30,22 @@ KEEP = [
 
 
 def connect() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(str(DB_PATH))
+    """An in-memory DuckDB with views over the Parquet files.
+
+    The views are created on every connection from the current location of
+    PARQUET_DIR, rather than persisted in a database file, so moving or
+    cloning the project never leaves them pointing at a stale absolute path.
+    """
+    con = duckdb.connect()
+    con.execute(
+        f"CREATE VIEW player_gw AS "
+        f"SELECT * FROM read_parquet('{PARQUET_DIR}/2*.parquet', union_by_name=true)"
+    )
+    con.execute(
+        f"CREATE VIEW manifest AS "
+        f"SELECT * FROM read_parquet('{PARQUET_DIR}/_manifest.parquet')"
+    )
+    return con
 
 
 def build(seasons: list[str] | None = None, *, validate: bool = True,
@@ -58,36 +73,62 @@ def build(seasons: list[str] | None = None, *, validate: bool = True,
         out.to_parquet(PARQUET_DIR / f"{season}.parquet", index=False)
         manis.append(m)
 
-    # The season in progress comes from the live API, not the archive: at
-    # GW3 it is the only source that knows a player's *current* club and
-    # role, which is exactly what matters most for the next deadline.
+    _write_manifest(manis)
     if include_live:
-        from . import fpl_api
-        live = fpl_api.current_season_rows()
-        if not live.empty:
-            for col in KEEP:
-                if col not in live.columns:
-                    live[col] = pd.NA
-            live[KEEP].to_parquet(PARQUET_DIR / f"{SEASON}.parquet", index=False)
-            manis.append({"season": SEASON, "rows": len(live),
-                          "gameweeks": int(live["gw"].nunique()),
-                          "has_position": True, "has_xg": True, "has_dc": True,
-                          "code_coverage": 1.0} | _validate(live, SEASON))
+        refresh_live()
+    return _read_manifest()
 
-    mani = pd.DataFrame(manis)
-    mani.to_parquet(PARQUET_DIR / "_manifest.parquet", index=False)
 
-    con = connect()
-    con.execute(
-        f"CREATE OR REPLACE VIEW player_gw AS "
-        f"SELECT * FROM read_parquet('{PARQUET_DIR}/2*.parquet', union_by_name=true)"
-    )
-    con.execute(
-        f"CREATE OR REPLACE VIEW manifest AS "
-        f"SELECT * FROM read_parquet('{PARQUET_DIR}/_manifest.parquet')"
-    )
-    con.close()
-    return mani
+def refresh_live(*, validate: bool = True) -> dict | None:
+    """Re-ingest the season in progress from the live API.
+
+    The archive is static, but this season changes every gameweek, so it is
+    refreshed on every sync. At GW3 the live API is the only source that
+    knows a player's *current* club and role, which is exactly what matters
+    most for the next deadline.
+    """
+    from . import fpl_api
+
+    live = fpl_api.current_season_rows()
+    if live.empty:
+        return None
+    for col in KEEP:
+        if col not in live.columns:
+            live[col] = pd.NA
+    live[KEEP].to_parquet(PARQUET_DIR / f"{SEASON}.parquet", index=False)
+    m = {"season": SEASON, "rows": len(live),
+         "gameweeks": int(live["gw"].nunique()),
+         "has_position": True, "has_xg": True, "has_dc": True,
+         "code_coverage": 1.0}
+    if validate:
+        m |= _validate(live, SEASON)
+    _write_manifest([m])
+    return m
+
+
+def live_gameweeks() -> int:
+    """Latest gameweek present in the stored live-season data (0 if none)."""
+    path = PARQUET_DIR / f"{SEASON}.parquet"
+    if not path.exists():
+        return 0
+    gw = pd.read_parquet(path, columns=["gw"])["gw"]
+    return int(gw.max()) if not gw.empty else 0
+
+
+def _read_manifest() -> pd.DataFrame:
+    path = PARQUET_DIR / "_manifest.parquet"
+    return pd.read_parquet(path) if path.exists() else pd.DataFrame()
+
+
+def _write_manifest(rows: list[dict]) -> None:
+    """Upsert manifest rows by season, keeping seasons not being rewritten."""
+    new = pd.DataFrame(rows)
+    old = _read_manifest()
+    if not old.empty:
+        old = old[~old["season"].isin(new["season"])]
+        new = pd.concat([old, new], ignore_index=True)
+    new = new.sort_values("season").reset_index(drop=True)
+    new.to_parquet(PARQUET_DIR / "_manifest.parquet", index=False)
 
 
 def _validate(df: pd.DataFrame, season: str) -> dict:

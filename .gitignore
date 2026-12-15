@@ -1,5 +1,5 @@
 .venv/
-/data/
+/data
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -13,3 +13,6 @@ reports/*.html
 # Personal reference screenshots, not project files
 *.png
 !docs/*.png
+
+# Private handoff notes for Claude sessions
+CLAUDE.local.md

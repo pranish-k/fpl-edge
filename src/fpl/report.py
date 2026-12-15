@@ -1,23 +1,17 @@
 """Weekly decision report."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-import pandas as pd
+from datetime import UTC, datetime
 
 from .config import ENTRY_ID, fmt_eastern
 from .data import fpl_api
 from .optimize import chips as CH
 from .optimize import league as LG
+from .optimize.chips import CHIP_LABEL
 from .optimize.evaluate import best_xi, compare
 from .optimize.squad import optimise
 from .project import horizon
 from .squad import free_transfers, load_league, squad_value
-
-CHIP_LABEL = {
-    "wildcard": "Wildcard", "freehit": "Free Hit",
-    "bboost": "Bench Boost", "3xc": "Triple Captain",
-}
 
 POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 
@@ -55,7 +49,7 @@ def build(gw: int | None = None, n_gw: int = 6, n_sims: int = 6000,
     gws = list(range(gw, gw + n_gw))
 
     plans, sols = {}, {}
-    for mt in range(0, max_transfers + 1):
+    for mt in range(max_transfers + 1):
         s = optimise(players, squad, sell_price=sell, bank=bank,
                      free_transfers=ft, gw=gw, horizon=n_gw, max_transfers=mt)
         if s is None:
@@ -78,7 +72,7 @@ def build(gw: int | None = None, n_gw: int = 6, n_sims: int = 6000,
     A("")
     if nxt:
         A(f"**Deadline: {fmt_eastern(nxt['deadline_time'])}**  ·  "
-          f"generated {fmt_eastern(datetime.now(timezone.utc))}")
+          f"generated {fmt_eastern(datetime.now(UTC))}")
     A("")
     A(f"League: **private mini-league** ({len(mgrs)} managers)  ·  "
       f"squad £{sum(sell.values())/10:.1f}m sell value  ·  bank £{bank/10:.1f}m  ·  "
@@ -93,7 +87,7 @@ def build(gw: int | None = None, n_gw: int = 6, n_sims: int = 6000,
     for i, m in enumerate(sorted(mgrs, key=lambda x: -x.total), 1):
         mark = " **←you**" if m.entry == ENTRY_ID else ""
         A(f"| {i} | {m.name}{mark} | {m.total} | {m.hits} | "
-          f"{', '.join(m.chips_used) or '-'} |")
+          f"{', '.join(f'{c} GW{e}' for c, e in m.chips_used) or '-'} |")
     A("")
 
     # --- the decision -----------------------------------------------------
@@ -163,7 +157,7 @@ def build(gw: int | None = None, n_gw: int = 6, n_sims: int = 6000,
     A("")
 
     # --- chips ------------------------------------------------------------
-    used = set(me.chips_used or [])
+    used = me.chips_spent(gw)
     plans_chip = CH.schedule(players, sol.squad, gw, projected_gws=gws,
                              chips_used=used, sell_price=sell, bank=bank,
                              free_transfers=ft)

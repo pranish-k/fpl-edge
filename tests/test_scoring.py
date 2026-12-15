@@ -1,5 +1,4 @@
 """The scoring engine is the foundation: if it is wrong, everything is."""
-import pandas as pd
 import pytest
 
 from fpl.data import scoring as S
@@ -96,3 +95,21 @@ def test_selling_price_applies_the_sell_on_fee():
     assert selling_price(75, 79) == 77      # +0.4 rise -> keep 0.2
     assert selling_price(75, 73) == 73      # falls are taken in full
     assert selling_price(75, 75) == 75
+
+
+def test_breakdown_attributes_every_point_to_one_source():
+    """A goalkeeper with a bit of everything: each source lands in its bucket."""
+    rules = S.rules_for("2026-27")
+    r = {"minutes": 90, "goals_scored": 1, "assists": 1, "clean_sheets": 0,
+         "goals_conceded": 3, "saves": 7, "penalties_saved": 1, "bonus": 3,
+         "yellow_cards": 1}
+    b = S.points_breakdown(r, S.GKP, rules)
+    assert b["appearance"] == 2
+    assert b["goals"] == 10
+    assert b["assists"] == 3
+    assert b["conceded"] == -1
+    assert b["saves"] == 7 // 3 + 5
+    assert b["bonus"] == 3
+    assert b["discipline"] == -1
+    assert sum(b.values()) == S.points(r, S.GKP, rules)
+    assert set(b) == set(S.BREAKDOWN_KEYS)

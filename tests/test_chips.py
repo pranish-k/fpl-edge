@@ -169,3 +169,9 @@ def test_full_persistence_leaves_a_single_effective_week():
 def test_wildcard_is_the_stickiest_chip():
     assert C.PERSISTENCE["wildcard"] > C.PERSISTENCE["freehit"]
     assert C.PERSISTENCE["freehit"] > C.PERSISTENCE["bboost"]
+
+
+def test_worthless_chip_is_never_played():
+    vals = pd.Series({3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0})
+    plan = C._plan("freehit", "first", 3, vals, weeks_left=3, n_known=3, seed=0)
+    assert not plan.play_now

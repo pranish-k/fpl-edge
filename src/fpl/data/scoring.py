@@ -114,40 +114,55 @@ def dc_count(row: dict, element_type: int, rules: Rules) -> int:
     return sum(int(row.get(c) or 0) for c in comps)
 
 
-def points(row: dict, element_type: int, rules: Rules, *, include_dc: bool = True) -> int:
-    """Total FPL points for one player-gameweek from raw match stats."""
-    g = lambda k: int(row.get(k) or 0)  # noqa: E731
+def points_breakdown(row: dict, element_type: int, rules: Rules, *,
+                     include_dc: bool = True) -> dict[str, int]:
+    """FPL points for one player-gameweek, split by where they came from.
+
+    `points` is the sum of these, so the exact-reproduction check on
+    historical totals validates the breakdown too.
+    """
+    g = lambda k: int(row.get(k) or 0)
+    out = dict.fromkeys(BREAKDOWN_KEYS, 0)
     minutes = g("minutes")
     if minutes <= 0:
         # A player who does not appear scores nothing, though FPL still
         # applies red cards carried into the match in rare cases.
-        return 0
+        return out
 
-    p = rules.long_play if minutes >= 60 else rules.short_play
-    p += g("goals_scored") * rules.goals[element_type]
-    p += g("assists") * rules.assists
+    out["appearance"] = rules.long_play if minutes >= 60 else rules.short_play
+    out["goals"] = g("goals_scored") * rules.goals[element_type]
+    out["assists"] = g("assists") * rules.assists
 
     if minutes >= 60:
-        p += g("clean_sheets") * rules.clean_sheets[element_type]
+        out["clean_sheets"] = g("clean_sheets") * rules.clean_sheets[element_type]
 
     if element_type in (GKP, DEF):
-        p -= g("goals_conceded") // rules.goals_conceded_per
+        out["conceded"] = -(g("goals_conceded") // rules.goals_conceded_per)
 
     if element_type == GKP:
-        p += g("saves") // rules.saves_per_point
-        p += g("penalties_saved") * rules.penalties_saved
+        out["saves"] = (g("saves") // rules.saves_per_point
+                        + g("penalties_saved") * rules.penalties_saved)
 
-    p += g("bonus")
-    p += g("yellow_cards") * rules.yellow_cards
-    p += g("red_cards") * rules.red_cards
-    p += g("own_goals") * rules.own_goals
-    p += g("penalties_missed") * rules.penalties_missed
+    out["bonus"] = g("bonus")
+    out["discipline"] = (g("yellow_cards") * rules.yellow_cards
+                         + g("red_cards") * rules.red_cards
+                         + g("own_goals") * rules.own_goals
+                         + g("penalties_missed") * rules.penalties_missed)
 
     if include_dc and element_type in rules.defensive_contribution:
         threshold, pts = rules.defensive_contribution[element_type]
         if dc_count(row, element_type, rules) >= threshold:
-            p += pts
-    return p
+            out["defensive_contribution"] = pts
+    return out
+
+
+BREAKDOWN_KEYS = ("appearance", "goals", "assists", "clean_sheets", "conceded",
+                  "saves", "bonus", "discipline", "defensive_contribution")
+
+
+def points(row: dict, element_type: int, rules: Rules, *, include_dc: bool = True) -> int:
+    """Total FPL points for one player-gameweek from raw match stats."""
+    return sum(points_breakdown(row, element_type, rules, include_dc=include_dc).values())
 
 
 def derive_dc_thresholds(df, *, season: str = "2025-26") -> dict[int, tuple[int, int]]:

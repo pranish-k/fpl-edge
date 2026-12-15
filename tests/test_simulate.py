@@ -74,7 +74,6 @@ def test_bonus_totals_six_per_match(toy):
 def test_goals_allocated_match_the_scoreline(toy):
     """Player goals must sum to the sampled team score, not exceed it."""
     players, fx = toy
-    rules = rules_for("2026-27")
     rng = np.random.default_rng(2)
     n = len(players)
     frac90 = np.full((n, N), 1.0)
@@ -89,8 +88,7 @@ def test_goals_allocated_match_the_scoreline(toy):
 
 
 def test_nobody_assists_their_own_goal(toy):
-    players, fx = toy
-    rules = rules_for("2026-27")
+    players, _fx = toy
     rng = np.random.default_rng(3)
     n = len(players)
     goals = np.zeros((n, N), dtype=np.int16)

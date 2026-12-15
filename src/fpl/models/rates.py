@@ -24,6 +24,13 @@ RATE_STATS = [
     "saves", "bps", "yellow_cards",
 ]
 
+# Floor on the estimated dispersion phi. Kept well below 1 on purpose: xG and
+# xA are smoothed sums of shot probabilities, not raw counts, and run at
+# roughly 0.3x and 0.2x Poisson variance. Clamping them up to 1 would treat
+# each match as several times noisier than it is and over-shrink every
+# attacker toward his position mean.
+PHI_MIN = 0.1
+
 
 @dataclass
 class Prior:
@@ -113,7 +120,7 @@ def overdispersion(df: pd.DataFrame, stat: str, min_matches: int = 6) -> float:
     expected = expected.clip(lower=1e-6)
     chi2 = ((d[stat] - expected) ** 2 / expected).sum()
     dof = max(len(d) - grp.shape[0], 1)
-    return float(np.clip(chi2 / dof, 1.0, 12.0))
+    return float(np.clip(chi2 / dof, PHI_MIN, 12.0))
 
 
 def season_weights(seasons: pd.Series, current: str, decay: float = 0.5) -> np.ndarray:
