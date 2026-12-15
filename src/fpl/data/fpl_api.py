@@ -128,7 +128,7 @@ def current_season_rows(boot: dict | None = None, *, ttl: float = 1800.0,
     # Including those rows would tell the minutes model that every player in
     # the current, in-progress gameweek had been benched.
     played = {
-        f["id"] for f in fixtures(ttl=ttl)
+        f["id"]: f for f in fixtures(ttl=ttl)
         if f.get("finished") or f.get("finished_provisional")
     }
 
@@ -145,7 +145,11 @@ def current_season_rows(boot: dict | None = None, *, ttl: float = 1800.0,
                 "code": e["code"],
                 "name": e["web_name"],
                 "et": e["element_type"],
-                "team": team_code[e["team"]],
+                # The club he played for in *that* fixture, not his current
+                # one: a player sold mid-season keeps his old matches with
+                # his old club.
+                "team": team_code[played[h["fixture"]]["team_h" if h["was_home"]
+                                                       else "team_a"]],
                 "opponent_team": h["opponent_team"],
                 "was_home": h["was_home"],
                 "kickoff_time": h["kickoff_time"],

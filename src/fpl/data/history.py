@@ -7,14 +7,19 @@ manifest and callers assert on it rather than silently training on nulls.
 """
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 import pandas as pd
 import requests
 
-from ..config import (ARCHIVE_BASE, ARCHIVE_SEASONS, FIRST_DC_SEASON,
-                      FIRST_XG_SEASON, FIXTURE_SEASONS, RAW)
+from ..config import (
+    ARCHIVE_BASE,
+    ARCHIVE_SEASONS,
+    FIRST_DC_SEASON,
+    FIRST_XG_SEASON,
+    FIXTURE_SEASONS,
+    RAW,
+)
 from .scoring import DEF, FWD, GKP, MID
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (fpl-edge research client)"}
@@ -83,7 +88,7 @@ def load_season(season: str) -> pd.DataFrame:
 
 def manifest(df: pd.DataFrame, season: str) -> dict:
     """What this season's data actually supports."""
-    has = lambda cols: bool(df[cols].notna().any().any())  # noqa: E731
+    has = lambda cols: bool(df[cols].notna().any().any())
     return {
         "season": season,
         "rows": len(df),
@@ -122,7 +127,7 @@ def load_fixtures(season: str) -> pd.DataFrame:
     teams = load_teams(season)
     name = dict(zip(teams["id"], teams["name"]))
     code = dict(zip(teams["id"], teams["code"]))
-    fx = fx[fx["finished"] == True].copy()  # noqa: E712
+    fx = fx[fx["finished"] == True].copy()
     # Key on FPL's stable team `code`, not the display name: the archive says
     # "Ipswich" where the live API says "Ipswich Town", and joining on name
     # would wrongly treat them as different clubs.
@@ -135,7 +140,8 @@ def load_fixtures(season: str) -> pd.DataFrame:
     fx["date"] = pd.to_datetime(fx["kickoff_time"], format="ISO8601", utc=True)
     fx["season"] = season
     fx = fx.dropna(subset=["home", "away", "home_goals", "away_goals", "date"])
-    return fx[["season", "event", "date", "home", "away", "home_name",
+    fx["fixture"] = fx["id"]
+    return fx[["season", "event", "fixture", "date", "home", "away", "home_name",
                "away_name", "home_goals", "away_goals"]].reset_index(drop=True)
 
 

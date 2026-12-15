@@ -9,17 +9,22 @@ from . import squad as squad_mod
 from .config import ENTRY_ID, fmt_eastern
 from .data import fpl_api
 from .data.scoring import POS_NAME
-from .data.store import build, query
+from .data.store import build, live_gameweeks, query, refresh_live
 
 app = typer.Typer(add_completion=False, help="FPL Edge: data-driven FPL decisions.")
 console = Console()
 
 
 @app.command()
-def sync(skip_archive: bool = typer.Option(False, help="Only refresh live API data.")):
+def sync(skip_archive: bool = typer.Option(
+        False, help="Skip re-ingesting the static archive; the live season is always refreshed.")):
     """Download and validate all data."""
-    if not skip_archive:
-        console.print("[bold]Ingesting archive seasons...[/bold]")
+    boot = fpl_api.bootstrap(force=True)
+    if skip_archive:
+        console.print("[bold]Refreshing the live season...[/bold]")
+        refresh_live()
+    else:
+        console.print("[bold]Ingesting archive seasons and the live season...[/bold]")
         mani = build()
         t = Table("season", "rows", "GWs", "xG", "DC", "validated", "mismatches")
         for _, r in mani.iterrows():
@@ -27,7 +32,7 @@ def sync(skip_archive: bool = typer.Option(False, help="Only refresh live API da
                       "yes" if r["has_xg"] else "-", "yes" if r["has_dc"] else "-",
                       str(r["scored_rows"]), str(r["scoring_mismatches"]))
         console.print(t)
-    boot = fpl_api.bootstrap(force=True)
+    console.print(f"Live season stored through GW{live_gameweeks()}.")
     nxt = fpl_api.next_event(boot)
     console.print(f"Live data refreshed. Current GW: [bold]{fpl_api.current_event(boot)}[/bold]")
     if nxt:
@@ -67,7 +72,7 @@ def squad(event: int = typer.Option(None, help="Gameweek (defaults to current)."
     for i, m in enumerate(sorted(managers, key=lambda x: -x.total), 1):
         style = "bold cyan" if m.entry == ENTRY_ID else ""
         lt.add_row(str(i), m.name, m.manager, str(m.total), str(m.hits),
-                   ",".join(m.chips_used) or "-", style=style)
+                   ",".join(f"{c} GW{e}" for c, e in m.chips_used) or "-", style=style)
     console.print(lt)
 
 
@@ -81,6 +86,27 @@ def report(
     """Generate the weekly decision report."""
     from .report import build
     md = build(gw=gw, n_gw=horizon, n_sims=sims)
+    if out:
+        from pathlib import Path
+        path = Path(out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(md)
+        console.print(f"written to [bold]{out}[/bold]")
+    else:
+        console.print(md)
+
+
+@app.command()
+def scan(
+    gw: int = typer.Option(None, help="Gameweek (defaults to the next deadline)."),
+    horizon: int = typer.Option(6, help="Gameweeks to look ahead."),
+    sims: int = typer.Option(6000, help="Monte Carlo simulations."),
+    max_transfers: int = typer.Option(5, help="Most transfers to consider (hits allowed)."),
+    out: str = typer.Option(None, help="Write the scan to this path."),
+):
+    """Deep scan: teams, fixtures, players, budget and every transfer plan."""
+    from .scan import build
+    md = build(gw=gw, n_gw=horizon, n_sims=sims, max_transfers=max_transfers)
     if out:
         from pathlib import Path
         path = Path(out)
@@ -115,7 +141,7 @@ def chips(
 
     plans = CH.schedule(players, list(me.squad), gw,
                         projected_gws=list(range(gw, gw + horizon)),
-                        chips_used=set(me.chips_used or []),
+                        chips_used=me.chips_spent(gw),
                         sell_price=sell, bank=bank,
                         free_transfers=free_transfers())
     if not plans:
@@ -123,6 +149,15 @@ def chips(
         return
     for c in sorted(plans, key=lambda x: -(x.value_now - x.threshold)):
         console.print(str(c))
+
+
+@app.command()
+def serve(port: int = typer.Option(8000, help="Port to listen on.")):
+    """View the reports in a browser at http://localhost:PORT."""
+    from .serve import serve as run
+
+    console.print(f"Serving reports at [bold]http://localhost:{port}[/bold] (Ctrl+C to stop)")
+    run(port)
 
 
 @app.command()

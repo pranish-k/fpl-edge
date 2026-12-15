@@ -123,7 +123,7 @@ Under 2026/27's defence-skewed scoring, mispricing this mismprices the whole def
 Counts and exposure are both divided by an estimated Pearson dispersion phi before shrinkage.
 
 **Why:** Egan, a £4.0m Hull defender, projected at 5.56 EP, above Gabriel at £8.0m, because one 21-clearance match became his career rate.
-Measured dispersion: defensive contribution **4.3x** Poisson, BPS **12x**, xG and xA **1.0x** (already smoothed).
+Measured dispersion: defensive contribution **4.3x** Poisson, BPS **12x**, xG and xA **1.0x** (already smoothed; that reading was the floor, see D22).
 After the correction his DC rate fell from 14.2 to 6.9 and the top ranks went to players with real evidence behind them.
 
 **Would reverse if:** never, but phi is re-estimated from data each run rather than fixed.
@@ -237,6 +237,83 @@ Defensive contribution is newer still.
 
 **Why:** feature availability differs by season, and silently training on nulls is worse than training on less data.
 The manifest asserts availability per season so this fails loudly instead of quietly.
+
+---
+
+### D21. Minutes memory decays per gameweek through season boundaries
+**Date:** 2026-11-09 · **Found by debugging** · **Tuned by walk-forward**
+
+Every past gameweek is weighted by how many gameweeks ago it was, counted straight through the summer, times a 0.10 penalty per season boundary crossed.
+Half-life 3 gameweeks.
+Previously the whole of last season was weighted flat, with no recency inside it.
+
+**Why:** N.Jackson started nine straight games for Villa and still came out 40% likely not to play, because FPL listed him at Chelsea for all of 2025-26 while he was on loan abroad: 38 zero-minute weeks, each counted as fully as last May.
+The new scheme beat the old on every split: log loss 0.295 vs 0.314 on 2025-26, and 0.328 vs 0.352 on 2026-27 GW3-10, which was not used for tuning.
+Season penalties of 0.05 and 0.10 tie; 0.10 is kept as the slightly better out-of-sample value.
+The Dirichlet prior was cut from 1.0 to 0.5 pseudo-matches at the same time: at 1.0, nailed starters were predicted at 0.81 to play 60+ and did so 0.88 of the time; at 0.5 it is 0.85 against 0.85, and log loss falls further to 0.285 and 0.316.
+
+**Would reverse if:** a re-run of `scripts_tune_minutes.py` stops favouring it.
+
+---
+
+### D22. Dispersion floor lowered from 1.0 to 0.1
+**Date:** 2026-11-09 · **Found in calibration**
+
+The quasi-Poisson phi from D10 is now allowed below 1.
+
+**Why:** xG and xA are smoothed probabilities, not counts, and measure at about **0.34x** and **0.18x** Poisson variance.
+Clamping them to 1 discounted each match of attacking evidence three to five times over, and shrank every attacker toward his position mean.
+Walk-forward, realised midfielder xG/90 varied 2 to 2.5 times as much as predicted (regression slope about 2.4); after the change the slope is 1.1 to 1.5 and squared error falls 15 to 20%.
+The top decile of attacking midfielders had been projected at 0.25 xG/90 against a realised 0.34.
+
+**Would reverse if:** forwards, which are a small and noisy sample at 16 to 32 players per split, show a consistent calibration loss across a full season.
+
+---
+
+### D23. Team strength is fitted mostly to xG, with faster decay
+**Date:** 2026-11-09 · **Tuned by walk-forward**
+
+The Dixon-Coles likelihood is a 0.9 / 0.1 blend of a Poisson quasi-likelihood on each match's expected goals and the usual likelihood on its scoreline.
+Matches without xG (before 2022-23 GW16) use the scoreline alone.
+The decay rate rose from 0.002 to 0.004 per day, a 173-day half-life instead of 347.
+
+**Why:** goals are a noisy read of how a team played, so the goals-only model was slow to see real changes.
+At GW10 it still rated Villa 7th, Chelsea 5th and Newcastle 10th while all three had a negative xG difference this season, and rated Bournemouth and Forest mid-table on clearly positive ones.
+Scored on the *actual* held-out scorelines, refitting every 3 gameweeks over 2023-24 to 2026-27, the blend beat goals alone in every season: 0.038 nats per match overall, and 0.22 on 2026-27 so far.
+Weights 0.9 and 1.0 tie; 0.9 keeps a little of the finishing signal xG leaves out.
+The promoted-side priors were re-derived under the new fit (attack -0.155, defence 0.298).
+
+**Would reverse if:** a re-run of `scripts_tune_xi.py` stops favouring a high xG weight.
+
+---
+
+### D24. Records against an opponent are shown, not modelled
+**Date:** 2026-12-14 · **Tested by walk-forward**
+
+The scan shows how each player has done against his next four opponents, for both our squad and the rivals' main threats.
+None of it feeds the projections or the transfer plans.
+
+**Why:** "he always scores against them" is tempting, so it was tested rather than assumed (`scripts_test_h2h.py`).
+Over 17,127 starts since 2019-20 with at least three earlier meetings, points above expectation against a club had a correlation of -0.01 with the next meeting, once the player's own level and the opponent's strength were removed.
+The best 10% of records had beaten expectation by 3.2 points a match, and beat it by 0.0 the next time.
+Forwards with five or more meetings show a faint positive signal (0.08, standard error 0.04, 549 matches), which is too weak and too small a sample to act on.
+Good records mostly describe good players facing weak teams, which the model already prices in.
+
+**Would reverse if:** the forwards' correlation holds at 0.08 or more once the sample roughly doubles.
+
+---
+
+### D25. Every plan is compared with each rival, frozen and replying
+**Date:** 2026-12-14
+
+The scan gives our projected edge over each rival for the gameweek three ways: no moves by anyone, our plan against their current squad, and our plan against their best use of the free transfers they really have.
+It also names the best captain the top rival does not own, with what that choice costs on average and what it adds to the chance of a big win.
+
+**Why:** freezing rivals overstates us, and assuming they all play perfectly understates us, so both ends are shown.
+The bold captain is information, not the default.
+With many gameweeks left, giving up average points for a little more spread lowers the chance of catching the leader.
+
+**Also fixed here:** saved free transfers now carry over unchanged through a Wildcard or Free Hit week, and chips used in the first half no longer count as spent after GW20.
 
 ---
 

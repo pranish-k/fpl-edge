@@ -18,15 +18,30 @@ import numpy as np
 import pandas as pd
 
 # Tuned by walk-forward validation over 2025-26 (see scripts_tune_minutes.py
-# and data/minutes_tuning.csv): log loss 0.314 against a 0.576 base-rate
-# baseline, a 45.5% improvement, with a well-calibrated reliability curve.
+# and data/minutes_tuning.csv), and checked out of sample on 2026-27 GW3-10.
 #
-# The headline finding is that cross-season memory should be SHORT. A decay
-# of 0.10 beat 0.35 decisively: a player's role last season is weak evidence
-# once he has changed club or manager, which by GW3 many have.
-PRIOR_STRENGTH = 1.0
+# Weights decay per gameweek *through* season boundaries, with an extra
+# SEASON_DECAY penalty per boundary crossed. This beat the earlier scheme
+# (last season weighted flat) on every split: log loss 0.295 vs 0.314 on
+# 2025-26, and 0.328 vs 0.352 on 2026-27 GW3-10. The flat scheme held a
+# player who sat out last season to 38 blank weeks even after nine straight
+# starts. Both knobs say memory should be SHORT: a 3-gameweek half-life, and
+# a 0.10 penalty for crossing into last season.
+#
+# A prior of 0.5 pseudo-matches calibrates the top of the range: at 1.0,
+# nailed starters were predicted at 0.81 to play 60+ and did so 0.88 of the
+# time. At 0.5 that is 0.85 vs 0.85, and log loss falls to 0.285 (2025-26)
+# and 0.316 (2026-27 GW3-10).
+#
+# The tuning grid's log-loss optimum (decay 0.2, half-life 2, prior 0.25) is
+# about 1% better on log loss but overconfident exactly where picks are
+# made: it says 0.935 for its most nailed players, who play 60+ 0.901 of the
+# time. The optimiser selects from that top bucket, so its calibration is
+# worth more than the last 1% of log loss.
+PRIOR_STRENGTH = 0.5
 SEASON_DECAY = 0.10
-HALFLIFE_GW = 8.0
+HALFLIFE_GW = 3.0
+GWS_PER_SEASON = 38
 # Availability multipliers on P(appear) for FPL's status codes, used only
 # when chance_of_playing_next_round is null.
 STATUS_MULT = {
@@ -82,7 +97,15 @@ def history_base(
     order = {s: i for i, s in enumerate(seasons)}
     cur_i = order.get(current_season, len(seasons) - 1)
     ago_season = df["season"].map(order).rsub(cur_i).clip(lower=0)
-    ago_gw = np.where(df["season"] == current_season, max_gw - df["gw"], 0)
+    # Gameweeks elapsed are counted straight through season boundaries, so
+    # within a past season the end still outweighs the start, and a player
+    # who sat out all of last season (a loan abroad, a long injury) is not
+    # held to 38 blank weeks once he is starting again.
+    ago_gw = np.where(
+        ago_season == 0,
+        max_gw - df["gw"],
+        max_gw + (GWS_PER_SEASON - df["gw"]) + GWS_PER_SEASON * (ago_season - 1),
+    )
 
     w = (season_decay ** ago_season.to_numpy()) * 0.5 ** (
         np.clip(ago_gw, 0, None) / halflife_gw

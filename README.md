@@ -30,15 +30,18 @@ Points are a deterministic function of countable match events, so nothing here
 regresses on "FPL points" directly. Events are modelled, then composed.
 
 1. **Team strength** - Dixon-Coles bivariate Poisson with the low-score
-   correction, fitted by time-weighted maximum likelihood. The decay rate is
-   chosen by walk-forward held-out log-likelihood (ξ = 0.002, a 347-day
-   half-life), not by hand. Promoted sides with no Premier League history are
-   shrunk toward the pooled first-season promoted rating.
+   correction, fitted by time-weighted maximum likelihood mostly to each
+   match's expected goals (weight 0.9) rather than its scoreline. The xG
+   weight and decay rate are chosen jointly by walk-forward log-likelihood of
+   the actual held-out scorelines (ξ = 0.004, a 173-day half-life), not by
+   hand. Promoted sides with no Premier League history are shrunk toward the
+   pooled first-season promoted rating.
 2. **Minutes** - a three-way categorical: P(0), P(1-59), P(60+). Tuned by
-   walk-forward validation: log loss 0.314 against a 0.576 base-rate baseline,
-   a 45.5% improvement, with a calibrated reliability curve. Cross-season
-   memory is deliberately short (decay 0.10): a player's role last season is
-   weak evidence once he has changed club.
+   walk-forward validation: log loss 0.285 against a 0.576 base-rate baseline,
+   a 50.5% improvement, with a calibrated reliability curve. Memory is
+   deliberately short: a 3-gameweek half-life that runs straight through
+   season boundaries, plus a 0.10 penalty for crossing into last season. A
+   player's role last season is weak evidence once he has changed club.
 3. **Per-90 rates** - Gamma-Poisson empirical Bayes, with prior strength
    estimated by method of moments from cross-player spread, and a
    **quasi-Poisson overdispersion correction**. That correction matters: raw

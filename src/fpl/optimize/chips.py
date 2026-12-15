@@ -30,13 +30,14 @@ import pandas as pd
 import pulp
 
 from .evaluate import best_xi, squad_points
-from .squad import (MAX_PER_CLUB, POS_QUOTA, SQUAD_SIZE, XI_MAX, XI_MIN,
-                    _solver, optimise)
+from .squad import MAX_PER_CLUB, POS_QUOTA, SQUAD_SIZE, XI_MAX, XI_MIN, _solve, optimise
 
 # One of each chip per window; the windows do not overlap and unused chips
 # expire at the boundary.
 CHIP_WINDOWS = {"first": (2, 19), "second": (20, 38)}
-CHIPS = ("wildcard", "freehit", "bboost", "3xc")
+CHIP_LABEL = {"wildcard": "Wildcard", "freehit": "Free Hit",
+              "bboost": "Bench Boost", "3xc": "Triple Captain"}
+CHIPS = tuple(CHIP_LABEL)
 
 # Weeks beyond the published fixture list carry extra spread, because a
 # double gameweek roughly doubles a chip's value and we cannot yet see which
@@ -148,7 +149,7 @@ def free_hit_value(players: pd.DataFrame, squad: list[int], gw: int,
         prob += c[p] <= y[p]
     prob += pulp.lpSum(cost[p] * x[p] for p in ids) <= budget
 
-    if pulp.LpStatus[prob.solve(_solver())] != "Optimal":
+    if not _solve(prob):
         return 0.0
     fh = float(pulp.value(prob.objective))
 
@@ -303,6 +304,6 @@ def _plan(chip, window, gw, vals: pd.Series, weeks_left: int,
                              unknown_from=n_known if weeks_left > n_known else None)
     best_gw = int(vals.idxmax())
     return ChipPlan(chip=chip, window=window, value_now=now, threshold=thr,
-                    play_now=now >= thr, best_known_gw=best_gw,
+                    play_now=now > 0 and now >= thr, best_known_gw=best_gw,
                     best_known_value=float(vals.max()),
                     weeks_left=weeks_left, note=note)

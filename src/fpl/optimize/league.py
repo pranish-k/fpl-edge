@@ -131,8 +131,12 @@ def paired_difference(samples: dict, a: str, b: str) -> tuple[float, float]:
 
 
 def rivals_best_response(players, rivals: dict[str, list[int]], entries: dict[str, int],
-                         *, gw: int, horizon_gws: int = 6) -> dict[str, list[int]]:
-    """Let each rival take their own best free transfer before we compare.
+                         *, gw: int, horizon_gws: int = 6,
+                         free_transfers: dict[str, int] | None = None
+                         ) -> dict[str, list[int]]:
+    """Let each rival take their own best free transfers before we compare.
+
+    `free_transfers` is how many each rival has; one each when not given.
 
     Holding rivals static while we optimise our own squad flatters every
     plan we produce: they each have a free transfer too, and they will use
@@ -150,9 +154,10 @@ def rivals_best_response(players, rivals: dict[str, list[int]], entries: dict[st
             bank = hist["bank"]
             now = dict(zip(players["element"], (players["now_cost"] * 10).round().astype(int)))
             sell = {p: now.get(p, 0) for p in squad}
+            ft = (free_transfers or {}).get(name, 1)
             sol = optimise(players, squad, sell_price=sell, bank=bank,
-                           free_transfers=1, gw=gw, horizon=horizon_gws,
-                           max_transfers=1)
+                           free_transfers=ft, gw=gw, horizon=horizon_gws,
+                           max_transfers=ft)
             out[name] = sol.squad if sol else squad
         except Exception:
             out[name] = squad
